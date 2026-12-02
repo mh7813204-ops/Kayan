@@ -263,6 +263,7 @@ $('rConfirm').addEventListener('click',function(){
     if(!j||!j.found){e.textContent='مالقيناش بيانات بالرقم ده. اكتب بياناتك كاملة تحت.';return}
     $('name').value=j.name||'';$('car').value=j.car||'';$('plate').value=v;
     savedPhone=j.phone||'';
+    $('phone').value=savedPhone;
     if(discActive()){disc=DISC_CODE;e.style.color='var(--or)';e.textContent=discText();return}
     disc='';
     $('rBox').hidden=true;$('rPlate').value='';$('rLast4').value='';
