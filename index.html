@@ -42,6 +42,13 @@ button.go[disabled]{opacity:.6}
 .about h3{margin:0 0 6px;color:var(--ink);font-size:1rem}
 .about p{margin:0}
 .alertbox{margin:14px 0 0;padding:12px;border-radius:12px;background:var(--sun);color:var(--on-sun);font-weight:800;text-align:center}
+[hidden]{display:none!important}
+.opt .pr{display:block;font-weight:400;color:var(--muted);font-size:.8rem;margin-top:2px}
+.opt.off{opacity:.4}
+.sub{margin-bottom:14px}.sub h3{margin:0 0 8px;font-size:.95rem}
+.price{background:var(--sel);border:1.5px solid var(--sun);border-radius:12px;padding:12px;margin:0 0 14px;line-height:1.8}
+.price b{display:block;font-size:1.2rem;color:var(--sun)}
+.price small{display:block;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -56,19 +63,28 @@ button.go[disabled]{opacity:.6}
 <div class="done" id="done" role="status"></div>
 
 <div id="formArea">
-<section><h2>اختار الخدمة</h2><div class="opts" id="services"></div></section>
+<section id="ret"><h2>عربيتك جت قبل كده؟</h2>
+<label class="f">اكتب رقم العربية<input type="text" id="rPlate" placeholder="مثال: أ ب ج 1234"></label>
+<button class="btn2" id="rFind" type="button">كمّل</button>
+<div id="rBox" hidden>
+<label class="f">اكتب آخر 4 أرقام من موبايلك للتأكيد<input type="tel" id="rLast4" inputmode="numeric" maxlength="4"></label>
+<button class="btn2" id="rConfirm" type="button">أكّد وهات بياناتي</button>
+</div>
+<p id="rErr" role="alert" style="font-weight:600;min-height:1.4em"></p>
+</section>
+<section><h2>اختار الخدمة <small style="font-weight:400;color:var(--muted)">(خدمة أو خدمتين)</small></h2><div class="opts" id="services"></div></section>
 <section><h2>طريقة الدفع</h2><div class="opts" id="pays"></div></section>
 <section>
 <h2>بياناتك</h2>
 <label class="f">الاسم<input type="text" id="name" autocomplete="name"></label>
 <label class="f">رقم الموبايل<input type="tel" id="phone" inputmode="tel" autocomplete="tel"></label>
-<label class="f">نوع العربية<input type="text" id="car" placeholder="مثال: هيونداي النترا"></label>
+<label class="f">نوع العربية (مطلوب)<input type="text" id="car" placeholder="مثال: هيونداي النترا"></label>
 <label class="f">رقم العربية (مطلوب)<input type="text" id="plate" placeholder="مثال: أ ب ج 1234"></label>
 <label class="f">ملاحظات<textarea id="notes" rows="3" placeholder="أي حاجة تحب تقولهالنا"></textarea></label>
 </section>
 <p id="err" role="alert"></p>
 <button class="go" id="send" type="button">خدلي رقم دور</button>
-<p class="note">بعد ما تاخد رقمك، ابعت بياناتك على واتساب عشان نأكد.</p>
+<p class="note">هتتحوّل لواتساب برسالة جاهزة بطلبك، دوس إرسال.</p>
 </div>
 </main>
 
@@ -76,10 +92,34 @@ button.go[disabled]{opacity:.6}
 var API='https://script.google.com/macros/s/AKfycbxNmD9kkyMJviTFJvul_WZQ5pfGhuNkv4Vi82vdGEqeBobMtwLXZ1CMzxDf0oOMnwUpYA/exec';
 var WA='201111959156';
 var SERVICES=['غسيل داخلي وخارجي','غسيل بريميوم','غسيل خارجي','غسيل داخلي','غسيل كيماوي','غسيل داخلي وخارجي وشنطة','غسيل داخلي وخارجي وشنطة وماتور كيماوي','غسيل داخلي وخارجي وشنطة وماتور مياه وصابون','تلميع فوانيس','تلميع بولش'];
-var service=null,pay=null;
+var service=null,pay=null,savedPhone='';
+// خصم العملاء المعروفين: غيّر التاريخين لو عاوز (YYYY-MM-DD)
+var DISC_FROM='2026-11-12',DISC_TO='2026-11-19',DISC_CODE='KW20';
+var disc='';
+function discActive(){
+  var d=new Date(),t=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);
+  return t>=DISC_FROM&&t<=DISC_TO;
+}
+function discText(){return '🎁 ليك خصم 20% على البطاريات والكاوتش، صالح لحد '+DISC_TO+'. كود الخصم: '+DISC_CODE+'. اسأل على مقاس عربيتك.'}
 var PAYS=['كاش','إنستا باي','فيزا'];
 function el(t,c,txt){var e=document.createElement(t);if(c)e.className=c;if(txt)e.textContent=txt;return e}
 function $(id){return document.getElementById(id)}
+function api(query,tries){
+  tries=tries||3;
+  return new Promise(function(resolve,reject){
+    var i=0;
+    (function go(){
+      fetch(API+query).then(function(x){return x.text()}).then(function(t){
+        var j=null;try{j=JSON.parse(t)}catch(e){}
+        if(j&&!j.error)return resolve(j);
+        throw new Error('bad');
+      }).catch(function(){
+        i++;if(i>=tries)return reject(new Error('fail'));
+        setTimeout(go,1200*i);
+      });
+    })();
+  });
+}
 function newRid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
 var rid=newRid(),sending=false;
 function normPlate(v){
@@ -98,13 +138,25 @@ function cleanPhone(v){
 }
 function todayStr(){var d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()}
 
+var SV=[
+ ['غسيل داخلي وخارجي'],['غسيل بريميوم'],['غسيل خارجي'],['غسيل داخلي'],['غسيل كيماوي'],
+ ['غسيل داخلي وخارجي وشنطة'],['غسيل داخلي وخارجي وشنطة وماتور كيماوي'],
+ ['غسيل داخلي وخارجي وشنطة وماتور مياه وصابون'],['تلميع فوانيس'],['تلميع بولش']
+];
 var sv=$('services');
-SERVICES.forEach(function(s){
+SV.forEach(function(o){
   var l=el('label','opt');var r=document.createElement('input');
-  r.type='radio';r.name='svc';r.value=s;
-  r.addEventListener('change',function(){service=s});
-  l.appendChild(r);l.appendChild(document.createTextNode(s));sv.appendChild(l);
+  r.type='checkbox';r.name='svc';r.value=o[0];
+  r.addEventListener('change',refresh);
+  l.appendChild(r);l.appendChild(el('span','nm',o[0]));sv.appendChild(l);
 });
+function selected(){return [].filter.call(sv.querySelectorAll('input'),function(i){return i.checked}).map(function(i){return i.value})}
+function refresh(){
+  var sel=selected();
+  service=sel.length?sel.join(' + '):null;
+  [].forEach.call(sv.querySelectorAll('input'),function(i){var off=!i.checked&&sel.length>=2;i.disabled=off;i.parentNode.classList.toggle('off',off)});
+}
+function resetChoices(){refresh()}
 
 var pb=$('pays');
 PAYS.forEach(function(s){
@@ -116,7 +168,7 @@ PAYS.forEach(function(s){
 
 function msgFor(f,n){
   return 'طلب دور جديد - Kayan Car Wash\n'+(n?'رقم الدور: '+n+'\n':'')+
-    'الخدمة: '+f.service+'\nطريقة الدفع: '+f.pay+'\nالاسم: '+f.name+'\nالموبايل: '+f.phone+
+    'الخدمة: '+f.service+(f.extra?'\nالتفاصيل: '+String(f.extra).replace(/ \| /g,' - '):'')+'\nطريقة الدفع: '+f.pay+'\nالاسم: '+f.name+'\nالموبايل: '+f.phone+
     (f.car?'\nالعربية: '+f.car:'')+(f.plate?'\nرقم العربية: '+f.plate:'')+(f.notes?'\nملاحظات: '+f.notes:'');
 }
 function waLink(m){return 'https://wa.me/'+WA+'?text='+encodeURIComponent(m)}
@@ -143,14 +195,16 @@ function render(n,ahead,f,state){
   var r=el('button','btn2','حدّث دوري');r.type='button';
   r.addEventListener('click',function(){
     r.disabled=true;
-    fetch(API+'?action=status&n='+n).then(function(x){return x.json()}).then(function(j){show(n,j.ahead,f,j.state)})
+    api('?action=status&n='+n).then(function(j){show(n,j.ahead,f,j.state)})
     .catch(function(){r.disabled=false;r.textContent='مقدرتش أحدّث، جرّب تاني'});
   });
   d.appendChild(r);
   var nb=el('button','btn2','طلب جديد لعربية تانية');nb.type='button';
   nb.addEventListener('click',function(){
+    disc='';
     try{localStorage.removeItem('kayanQ')}catch(e){}
     $('done').style.display='none';$('formArea').style.display='block';
+    [].forEach.call(document.querySelectorAll('input[name=svc]'),function(i){i.checked=false});service=null;resetChoices();
     var sb=$('send');sb.disabled=false;sb.textContent='خدلي رقم دور';window.scrollTo(0,0);
   });
   d.appendChild(nb);
@@ -173,7 +227,8 @@ function alertUser(j){
 function startPoll(n,f){
   if(pollT)clearInterval(pollT);
   pollT=setInterval(function(){
-    fetch(API+'?action=status&n='+n).then(function(x){return x.json()}).then(function(j){
+    api('?action=status&n='+n,1).then(function(j){
+      if(typeof j.ahead!=='number')return;
       var key=j.ahead+'|'+(j.state||'');
       if(key!==lastKey){
         lastKey=key;
@@ -189,19 +244,46 @@ function show(n,ahead,f,state){lastKey=ahead+'|'+(state||'');render(n,ahead,f,st
 try{
   var saved=JSON.parse(localStorage.getItem('kayanQ')||'null');
   if(saved&&saved.d===todayStr()){
-    fetch(API+'?action=status&n='+saved.n).then(function(x){return x.json()}).then(function(j){show(saved.n,j.ahead,saved.f,j.state)}).catch(function(){});
+    api('?action=status&n='+saved.n).then(function(j){show(saved.n,j.ahead,saved.f,j.state)}).catch(function(){});
   }
 }catch(e){}
 
+$('rFind').addEventListener('click',function(){
+  var e=$('rErr');e.style.color='';e.textContent='';
+  if(!$('rPlate').value.trim())return e.textContent='اكتب رقم العربية.';
+  $('rBox').hidden=false;$('rLast4').focus();
+});
+$('rConfirm').addEventListener('click',function(){
+  var v=$('rPlate').value.trim(),l4=$('rLast4').value.replace(/\D/g,''),e=$('rErr');
+  e.style.color='';e.textContent='';
+  if(l4.length!==4)return e.textContent='اكتب آخر 4 أرقام من موبايلك.';
+  var b=$('rConfirm');b.disabled=true;
+  api('?action=plate_lookup&plate='+encodeURIComponent(v)+'&last4='+l4,2).then(function(j){
+    b.disabled=false;
+    if(!j||!j.found){e.textContent='مالقيناش بيانات بالرقم ده. اكتب بياناتك كاملة تحت.';return}
+    $('name').value=j.name||'';$('car').value=j.car||'';$('plate').value=v;
+    savedPhone=j.phone||'';
+    if(discActive()){disc=DISC_CODE;e.style.color='var(--or)';e.textContent=discText();return}
+    disc='';
+    $('rBox').hidden=true;$('rPlate').value='';$('rLast4').value='';
+    e.style.color='var(--or)';
+    e.textContent='أهلًا '+(j.name||'')+'، بياناتك اتملت. اختار الخدمة تحت وخد دورك.';
+  }).catch(function(){b.disabled=false;e.textContent='مفيش اتصال. جرّب تاني.'});
+});
+new MutationObserver(function(){
+  var d=$('done');
+  if(disc&&d&&!d.querySelector('.disc')){d.appendChild(el('div','alertbox disc',discText()))}
+}).observe($('done'),{childList:true});
 $('send').addEventListener('click',function(){
   unlockAudio();
-  var f={service:service,pay:pay,name:$('name').value.trim(),phone:cleanPhone($('phone').value),
-    car:$('car').value.trim(),plate:$('plate').value.trim(),notes:$('notes').value.trim()};
+  var f={service:service,pay:pay,name:$('name').value.trim(),phone:cleanPhone($('phone').value)||savedPhone,
+    car:$('car').value.trim(),plate:$('plate').value.trim(),notes:($('notes').value.trim()+(disc?' | خصم '+disc:'')).trim()};
   var err=$('err');
   if(!f.service)return err.textContent='اختار الخدمة.';
   if(!f.pay)return err.textContent='اختار طريقة الدفع.';
   if(!f.name)return err.textContent='اكتب اسمك.';
   if(f.phone.replace(/\D/g,'').length<10)return err.textContent='اكتب رقم موبايل صحيح.';
+  if(!f.car)return err.textContent='اكتب نوع العربية.';
   var pn=normPlate(f.plate);
   if(!pn)return err.textContent='اكتب رقم العربية بشكل صحيح، مثال: أ ب ج 1234';
   f.plate=pn;
@@ -211,10 +293,12 @@ $('send').addEventListener('click',function(){
   var q='?action=join&service='+encodeURIComponent(f.service)+'&name='+encodeURIComponent(f.name)+
     '&phone='+encodeURIComponent(f.phone)+'&car='+encodeURIComponent(f.car)+
     '&plate='+encodeURIComponent(f.plate)+'&rid='+rid+'&notes='+encodeURIComponent('الدفع: '+f.pay+(f.notes?' | '+f.notes:''));
-  fetch(API+q).then(function(x){return x.json()}).then(function(j){
+  api(q,4).then(function(j){
+    if(typeof j.n!=='number')throw new Error('bad');
     try{localStorage.setItem('kayanQ',JSON.stringify({d:todayStr(),n:j.n,f:f}))}catch(e){}
     sending=false;rid=newRid();
     show(j.n,j.ahead,f);
+    setTimeout(function(){location.href=waLink(msgFor(f,j.n))},900);
   }).catch(function(){
     sending=false;
     b.disabled=false;b.textContent='خدلي رقم دور';
